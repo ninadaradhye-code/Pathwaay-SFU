@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+
+  <meta
+    name="viewport"
+    content="width=device-width, initial-scale=1.0"
+  />
+
+  <title>Pathwaay SFU Test</title>
+</head>
+
+<body>
+  <h1>Pathwaay SFU Test Client</h1>
+
+  <div>
+    <label>
+      Room ID:
+      <input
+        id="roomId"
+        value="test-room"
+        type="text"
+      />
+    </label>
+
+    <button id="joinButton">
+      Join Room
+    </button>
+  </div>
+
+  <hr />
+
+  <h2>Local Video</h2>
+
+  <video
+    id="localVideo"
+    autoplay
+    muted
+    playsinline
+    width="400"
+  ></video>
+
+  <h2>Remote Videos</h2>
+
+  <div id="remoteVideos"></div>
+
+  <pre id="status"></pre>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

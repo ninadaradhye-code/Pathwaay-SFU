@@ -1,0 +1,27 @@
+{
+  "name": "pathwaay-sfu",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "start": "node src/server.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ninadaradhye-code/Pathwaay-SFU.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "bugs": {
+    "url": "https://github.com/ninadaradhye-code/Pathwaay-SFU/issues"
+  },
+  "homepage": "https://github.com/ninadaradhye-code/Pathwaay-SFU#readme",
+  "dependencies": {
+    "express": "^5.2.1",
+    "mediasoup": "^3.26.0",
+    "mediasoup-client": "^3.23.1",
+    "socket.io": "^4.8.3"
+  }
+}

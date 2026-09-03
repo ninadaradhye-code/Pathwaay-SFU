@@ -1,4 +1,5 @@
 const mediasoup = require("mediasoup");
+const { lanIp } = require("./config");
 
 let worker;
 
@@ -50,11 +51,15 @@ async function createWebRtcTransport(router) {
     throw new Error("Router is required");
   }
 
+  if (!lanIp) {
+    throw new Error("No LAN IP is available. Set LAN_IP in the project .env file.");
+  }
+
   const transport = await router.createWebRtcTransport({
     listenIps: [
       {
-        ip: "127.0.0.1",
-        announcedIp: null,
+        ip: "0.0.0.0",
+        announcedIp: lanIp,
       },
     ],
 

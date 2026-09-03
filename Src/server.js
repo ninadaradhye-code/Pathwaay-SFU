@@ -13,14 +13,39 @@ const {
 
 const express = require("express");
 const http = require("http");
+const https = require("https");
+const fs = require("fs");
+const path = require("path");
 const { Server } = require("socket.io");
+const {
+  lanIp,
+  port: PORT,
+  clientPort,
+  httpsEnabled,
+  certificateDirectory,
+} = require("./config");
 
 const app = express();
-const server = http.createServer(app);
+const protocol = httpsEnabled ? "https" : "http";
+const server = httpsEnabled
+  ? https.createServer({
+      key: fs.readFileSync(path.join(certificateDirectory, "lan-key.pem")),
+      cert: fs.readFileSync(path.join(certificateDirectory, "lan.pem")),
+    }, app)
+  : http.createServer(app);
+
+const allowedOrigins = new Set([
+  `${protocol}://localhost:${clientPort}`,
+  ...(lanIp ? [`${protocol}://${lanIp}:${clientPort}`] : []),
+]);
 
 const io = new Server(server, {
   cors: {
-    origin: "*",
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+      return callback(new Error(`Origin ${origin} is not allowed`));
+    },
+    credentials: false,
   },
 });
 
@@ -647,18 +672,22 @@ io.on("connection", (socket) => {
 // START SERVER
 // =========================================================
 
-const PORT = process.env.PORT || 3000;
-
 async function startServer() {
   try {
     await createMediasoupWorker();
 
     router = await createRouter();
 
-    server.listen(PORT, () => {
+    server.once("error", (error) => {
+      console.error(`Failed to listen on ${protocol}://0.0.0.0:${PORT}:`, error.message);
+      process.exit(1);
+    });
+
+    server.listen(PORT, "0.0.0.0", () => {
       console.log(
-        `Pathwaay SFU server running on port ${PORT}`
+        `Pathwaay SFU server running at ${protocol}://0.0.0.0:${PORT}`
       );
+      if (lanIp) console.log(`LAN SFU URL: ${protocol}://${lanIp}:${PORT}`);
     });
   } catch (error) {
     console.error(

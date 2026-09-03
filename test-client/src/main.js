@@ -1,7 +1,9 @@
 import { io } from "socket.io-client";
 import * as mediasoupClient from "mediasoup-client";
 
-const socket = io("http://localhost:3000");
+const socketPort = import.meta.env.VITE_SFU_PORT || "3000";
+const socketUrl = import.meta.env.VITE_SFU_URL || `${window.location.protocol}//${window.location.hostname}:${socketPort}`;
+const socket = io(socketUrl, { timeout: 10000 });
 
 const roomIdInput = document.getElementById("roomId");
 const joinButton = document.getElementById("joinButton");
@@ -23,7 +25,11 @@ function setStatus(message) {
 
 function request(event, data) {
   return new Promise((resolve, reject) => {
-    socket.emit(event, data, (response) => {
+    socket.timeout(10000).emit(event, data, (error, response) => {
+      if (error) {
+        reject(new Error(`${event} timed out or the SFU connection was lost`));
+        return;
+      }
       if (!response?.success) {
         reject(
           new Error(
@@ -52,13 +58,30 @@ async function joinRoom() {
       throw new Error("Enter a room ID");
     }
 
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
+      throw new Error("Camera/microphone access requires HTTPS on this device. Open the HTTPS development URL.");
+    }
+
+    if (!socket.connected) {
+      throw new Error(`Not connected to the SFU at ${socketUrl}`);
+    }
+
     setStatus("Requesting camera and microphone...");
 
-    localStream =
-      await navigator.mediaDevices.getUserMedia({
+    try {
+      localStream = await navigator.mediaDevices.getUserMedia({
         audio: true,
         video: true,
       });
+    } catch (error) {
+      if (error.name === "NotAllowedError") {
+        throw new Error("Camera/microphone permission was denied. Allow both permissions and try again.");
+      }
+      if (error.name === "NotFoundError") {
+        throw new Error("No camera or microphone was found on this device.");
+      }
+      throw error;
+    }
 
     localVideo.srcObject = localStream;
 
@@ -289,17 +312,14 @@ async function consumeProducer(
     consumer.track,
   ]);
 
-  const video = document.createElement("video");
-
-  video.autoplay = true;
-  video.playsInline = true;
-  video.controls = false;
-  video.width = 400;
-  video.dataset.producerId = producerId;
-
-  video.srcObject = mediaStream;
-
-  remoteVideos.appendChild(video);
+  const mediaElement = document.createElement(consumer.kind === "video" ? "video" : "audio");
+  mediaElement.autoplay = true;
+  mediaElement.playsInline = true;
+  mediaElement.controls = consumer.kind === "audio";
+  mediaElement.width = 400;
+  mediaElement.dataset.producerId = producerId;
+  mediaElement.srcObject = mediaStream;
+  remoteVideos.appendChild(mediaElement);
 
   await request("resumeConsumer", {
     roomId,
@@ -349,7 +369,7 @@ socket.on("connect_error", (error) => {
   console.error(error);
 
   setStatus(
-    "Could not connect to SFU server."
+    `Could not connect to SFU server at ${socketUrl}: ${error.message}`
   );
 });
 

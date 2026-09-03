@@ -5,6 +5,7 @@
   "main": "index.js",
  "scripts": {
   "dev": "vite",
+  "dev:https": "set \"VITE_HTTPS=true\" && vite",
   "build": "vite build",
   "preview": "vite preview"
 },

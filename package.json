@@ -2,9 +2,10 @@
   "name": "pathwaay-sfu",
   "version": "1.0.0",
   "description": "",
-  "main": "index.js",
+  "main": "Src/server.js",
   "scripts": {
-    "start": "node src/server.js"
+    "start": "node Src/server.js",
+    "start:https": "set \"HTTPS=true\" && node Src/server.js"
   },
   "repository": {
     "type": "git",

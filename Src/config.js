@@ -26,16 +26,24 @@ function detectLanIp() {
 
 loadDotEnv();
 
-const lanIp = process.env.LAN_IP || detectLanIp();
+const announcedIp = process.env.ANNOUNCED_IP || detectLanIp();
 
-if (!process.env.LAN_IP && lanIp) {
-  console.warn(`LAN_IP is not set; using detected address ${lanIp}. Set LAN_IP in .env to make this repeatable.`);
+if (!process.env.ANNOUNCED_IP && announcedIp) {
+  console.warn(`ANNOUNCED_IP is not set; using detected address ${announcedIp}. On a cloud server set it to the public IP.`);
+}
+
+if (!process.env.APP_ID || !process.env.APP_TOKEN || process.env.APP_TOKEN.length < 32) {
+  console.error("Set APP_ID and APP_TOKEN (at least 32 characters) in .env. Kaenyon uses them as CF_REALTIME_APP_ID / CF_REALTIME_APP_TOKEN.");
+  process.exit(1);
 }
 
 module.exports = {
-  lanIp,
+  announcedIp,
+  appId: process.env.APP_ID,
+  appToken: process.env.APP_TOKEN,
+  // The HTTP API listens on localhost only; Caddy (or another HTTPS proxy) sits in front of it.
   port: Number(process.env.PORT || 3000),
-  clientPort: Number(process.env.CLIENT_PORT || 5173),
-  httpsEnabled: process.env.HTTPS === "true",
-  certificateDirectory: path.resolve(__dirname, "..", "certs"),
+  // Worker i receives media on UDP and TCP port rtcPort + i.
+  rtcPort: Number(process.env.RTC_PORT || 40000),
+  workers: Number(process.env.WORKERS || os.cpus().length),
 };

@@ -3,20 +3,16 @@
   "version": "1.0.0",
   "description": "",
   "main": "index.js",
- "scripts": {
-  "dev": "vite",
-  "dev:https": "set \"VITE_HTTPS=true\" && vite",
-  "build": "vite build",
-  "preview": "vite preview"
-},
+  "scripts": {
+    "dev": "vite",
+    "dev:https": "set \"VITE_HTTPS=true\" && vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
   "keywords": [],
   "author": "",
   "license": "ISC",
   "type": "commonjs",
-  "dependencies": {
-    "mediasoup-client": "^3.23.1",
-    "socket.io-client": "^4.8.3"
-  },
   "devDependencies": {
     "vite": "^8.2.2"
   }

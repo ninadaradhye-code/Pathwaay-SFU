@@ -1,383 +1,98 @@
-import { io } from "socket.io-client";
-import * as mediasoupClient from "mediasoup-client";
-
-const socketPort = import.meta.env.VITE_SFU_PORT || "3000";
-const socketUrl = import.meta.env.VITE_SFU_URL || `${window.location.protocol}//${window.location.hostname}:${socketPort}`;
-const socket = io(socketUrl, { timeout: 10000 });
-
+// LAN test page: the same calls Kaenyon makes to Cloudflare Realtime, against
+// this SFU. Join the same room on a PC and a phone to see each other.
 const roomIdInput = document.getElementById("roomId");
 const joinButton = document.getElementById("joinButton");
 const localVideo = document.getElementById("localVideo");
 const remoteVideos = document.getElementById("remoteVideos");
 const statusElement = document.getElementById("status");
 
-let device;
-let sendTransport;
-let recvTransport;
-let localStream;
-
-const consumers = new Map();
-
 function setStatus(message) {
   console.log(message);
   statusElement.textContent = message;
 }
 
-function request(event, data) {
-  return new Promise((resolve, reject) => {
-    socket.timeout(10000).emit(event, data, (error, response) => {
-      if (error) {
-        reject(new Error(`${event} timed out or the SFU connection was lost`));
-        return;
-      }
-      if (!response?.success) {
-        reject(
-          new Error(
-            response?.error || `${event} failed`
-          )
-        );
-        return;
-      }
-
-      resolve(response);
-    });
+async function sfu(method, path, body) {
+  const res = await fetch(`/sfu${path}`, {
+    method,
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
   });
+  const json = await res.json();
+  if (!res.ok || json.errorCode) throw new Error(json.errorDescription || `HTTP ${res.status}`);
+  return json;
 }
 
-// =========================================================
-// JOIN ROOM
-// =========================================================
+async function join() {
+  joinButton.disabled = true;
+  const room = roomIdInput.value.trim();
+  const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 } }, audio: true });
+  localVideo.srcObject = stream;
 
-async function joinRoom() {
-  try {
-    joinButton.disabled = true;
-
-    const roomId = roomIdInput.value.trim();
-
-    if (!roomId) {
-      throw new Error("Enter a room ID");
+  const { sessionId } = await sfu("POST", "/sessions/new");
+  const pc = new RTCPeerConnection({ bundlePolicy: "max-bundle" });
+  const owners = new Map(); // mid -> remote sessionId
+  pc.ontrack = (e) => {
+    const owner = owners.get(e.transceiver.mid);
+    if (!owner) return;
+    let video = document.getElementById(`v-${owner}`);
+    if (!video) {
+      video = Object.assign(document.createElement("video"), { id: `v-${owner}`, autoplay: true, playsInline: true, width: 320 });
+      remoteVideos.append(video);
     }
+    // A fresh stream each time, so the element starts playing the new track.
+    video.srcObject = new MediaStream([...(video.srcObject?.getTracks() || []), e.track]);
+  };
+  pc.oniceconnectionstatechange = () => setStatus(`Room ${room} · connection ${pc.iceConnectionState}`);
 
-    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia) {
-      throw new Error("Camera/microphone access requires HTTPS on this device. Open the HTTPS development URL.");
-    }
+  // Publish: camera with the same three simulcast layers Kaenyon uses, plus the mic.
+  const cam = pc.addTransceiver(stream.getVideoTracks()[0], {
+    direction: "sendonly",
+    sendEncodings: [
+      { rid: "f", scaleResolutionDownBy: 1, maxBitrate: 900_000 },
+      { rid: "h", scaleResolutionDownBy: 2, maxBitrate: 350_000 },
+      { rid: "q", scaleResolutionDownBy: 4, maxBitrate: 120_000 },
+    ],
+  });
+  const mic = pc.addTransceiver(stream.getAudioTracks()[0], { direction: "sendonly" });
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  const pushed = await sfu("POST", `/sessions/${sessionId}/tracks/new`, {
+    sessionDescription: { type: "offer", sdp: offer.sdp },
+    tracks: [
+      { location: "local", mid: cam.mid, trackName: "cam" },
+      { location: "local", mid: mic.mid, trackName: "mic" },
+    ],
+  });
+  await pc.setRemoteDescription(pushed.sessionDescription);
 
-    if (!socket.connected) {
-      throw new Error(`Not connected to the SFU at ${socketUrl}`);
-    }
-
-    setStatus("Requesting camera and microphone...");
-
-    try {
-      localStream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: true,
+  // Every 2 s: announce ourselves and pull anyone new (one at a time).
+  const pulled = new Set();
+  const tick = async () => {
+    const members = await (await fetch(`/lobby?room=${encodeURIComponent(room)}&sessionId=${sessionId}`)).json();
+    for (const other of members.filter((id) => id !== sessionId && !pulled.has(id))) {
+      pulled.add(other);
+      const r = await sfu("POST", `/sessions/${sessionId}/tracks/new`, {
+        tracks: [
+          { location: "remote", sessionId: other, trackName: "cam", simulcast: { preferredRid: "h" } },
+          { location: "remote", sessionId: other, trackName: "mic" },
+        ],
       });
-    } catch (error) {
-      if (error.name === "NotAllowedError") {
-        throw new Error("Camera/microphone permission was denied. Allow both permissions and try again.");
+      r.tracks.forEach((t) => t.mid && owners.set(t.mid, other));
+      if (r.requiresImmediateRenegotiation) {
+        await pc.setRemoteDescription(r.sessionDescription);
+        const answer = await pc.createAnswer();
+        await pc.setLocalDescription(answer);
+        await sfu("PUT", `/sessions/${sessionId}/renegotiate`, { sessionDescription: { type: "answer", sdp: answer.sdp } });
       }
-      if (error.name === "NotFoundError") {
-        throw new Error("No camera or microphone was found on this device.");
-      }
-      throw error;
     }
+  };
+  const loop = () => tick().catch((e) => setStatus(`Error: ${e.message}`)).finally(() => setTimeout(loop, 2000));
+  loop();
+}
 
-    localVideo.srcObject = localStream;
-
-    setStatus("Joining SFU room...");
-
-    const joinResponse = await request("joinRoom", {
-      roomId,
-    });
-
-    setStatus("Loading mediasoup device...");
-
-    device = new mediasoupClient.Device();
-
-    await device.load({
-      routerRtpCapabilities:
-        joinResponse.rtpCapabilities,
-    });
-
-    setStatus("Creating send transport...");
-
-    const sendResponse = await request(
-      "createWebRtcTransport",
-      {
-        roomId,
-        direction: "send",
-      }
-    );
-
-    sendTransport =
-      device.createSendTransport(
-        sendResponse.transport
-      );
-
-    sendTransport.on(
-      "connect",
-      async (
-        { dtlsParameters },
-        callback,
-        errback
-      ) => {
-        try {
-          await request(
-            "connectWebRtcTransport",
-            {
-              roomId,
-              transportId: sendTransport.id,
-              dtlsParameters,
-            }
-          );
-
-          callback();
-        } catch (error) {
-          errback(error);
-        }
-      }
-    );
-
-    sendTransport.on(
-      "produce",
-      async (
-        {
-          kind,
-          rtpParameters,
-          appData,
-        },
-        callback,
-        errback
-      ) => {
-        try {
-          const response = await request("produce", {
-            roomId,
-            transportId: sendTransport.id,
-            kind,
-            rtpParameters,
-            appData,
-          });
-
-          callback({
-            id: response.producerId,
-          });
-        } catch (error) {
-          errback(error);
-        }
-      }
-    );
-
-    setStatus("Creating receive transport...");
-
-    const recvResponse = await request(
-      "createWebRtcTransport",
-      {
-        roomId,
-        direction: "recv",
-      }
-    );
-
-    recvTransport =
-      device.createRecvTransport(
-        recvResponse.transport
-      );
-
-    recvTransport.on(
-      "connect",
-      async (
-        { dtlsParameters },
-        callback,
-        errback
-      ) => {
-        try {
-          await request(
-            "connectWebRtcTransport",
-            {
-              roomId,
-              transportId: recvTransport.id,
-              dtlsParameters,
-            }
-          );
-
-          callback();
-        } catch (error) {
-          errback(error);
-        }
-      }
-    );
-
-    setStatus("Publishing local media...");
-
-    for (const track of localStream.getTracks()) {
-      await sendTransport.produce({
-        track,
-      });
-    }
-
-    // Consume producers that already existed
-    // before this client joined.
-    for (const producer of joinResponse.existingProducers) {
-      await consumeProducer(
-        roomId,
-        producer.producerId
-      );
-    }
-
-    setStatus(
-      "Connected to Pathwaay SFU. Waiting for participants..."
-    );
-  } catch (error) {
-    console.error(error);
-
-    setStatus(`ERROR: ${error.message}`);
-
+joinButton.addEventListener("click", () => {
+  join().catch((e) => {
+    setStatus(`Error: ${e.message}`);
     joinButton.disabled = false;
-  }
-}
-
-// =========================================================
-// NEW PRODUCER
-// =========================================================
-
-socket.on("newProducer", async (data) => {
-  try {
-    const roomId = roomIdInput.value.trim();
-
-    setStatus(
-      `New ${data.kind} producer detected...`
-    );
-
-    await consumeProducer(
-      roomId,
-      data.producerId
-    );
-
-    setStatus("Remote media connected.");
-  } catch (error) {
-    console.error(
-      "newProducer error:",
-      error
-    );
-
-    setStatus(
-      `Consumer error: ${error.message}`
-    );
-  }
-});
-
-// =========================================================
-// CONSUME PRODUCER
-// =========================================================
-
-async function consumeProducer(
-  roomId,
-  producerId
-) {
-  if (consumers.has(producerId)) {
-    return;
-  }
-
-  if (!recvTransport) {
-    throw new Error(
-      "Receive transport is not ready"
-    );
-  }
-
-  if (!device) {
-    throw new Error(
-      "mediasoup device is not ready"
-    );
-  }
-
-  const response = await request("consume", {
-    roomId,
-    transportId: recvTransport.id,
-    producerId,
-    rtpCapabilities:
-      device.recvRtpCapabilities,
   });
-
-  const consumer = await recvTransport.consume({
-    id: response.consumer.id,
-    producerId: response.consumer.producerId,
-    kind: response.consumer.kind,
-    rtpParameters:
-      response.consumer.rtpParameters,
-  });
-
-  consumers.set(producerId, consumer);
-
-  const mediaStream = new MediaStream([
-    consumer.track,
-  ]);
-
-  const mediaElement = document.createElement(consumer.kind === "video" ? "video" : "audio");
-  mediaElement.autoplay = true;
-  mediaElement.playsInline = true;
-  mediaElement.controls = consumer.kind === "audio";
-  mediaElement.width = 400;
-  mediaElement.dataset.producerId = producerId;
-  mediaElement.srcObject = mediaStream;
-  remoteVideos.appendChild(mediaElement);
-
-  await request("resumeConsumer", {
-    roomId,
-    consumerId: consumer.id,
-  });
-
-  console.log(
-    `Consumer ready: ${consumer.id}`
-  );
-}
-
-// =========================================================
-// CONSUMER CLOSED
-// =========================================================
-
-socket.on("consumerClosed", (data) => {
-  const consumer = consumers.get(
-    data.producerId
-  );
-
-  if (consumer) {
-    consumer.close();
-    consumers.delete(data.producerId);
-  }
-
-  const video =
-    remoteVideos.querySelector(
-      `[data-producer-id="${data.producerId}"]`
-    );
-
-  if (video) {
-    video.remove();
-  }
 });
-
-// =========================================================
-// SOCKET CONNECTION
-// =========================================================
-
-socket.on("connect", () => {
-  setStatus(
-    "Connected to Pathwaay SFU server."
-  );
-});
-
-socket.on("connect_error", (error) => {
-  console.error(error);
-
-  setStatus(
-    `Could not connect to SFU server at ${socketUrl}: ${error.message}`
-  );
-});
-
-// =========================================================
-// JOIN BUTTON
-// =========================================================
-
-joinButton.addEventListener(
-  "click",
-  joinRoom
-);

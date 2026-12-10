@@ -4,8 +4,7 @@
   "description": "",
   "main": "Src/server.js",
   "scripts": {
-    "start": "node Src/server.js",
-    "start:https": "set \"HTTPS=true\" && node Src/server.js"
+    "start": "node Src/server.js"
   },
   "repository": {
     "type": "git",
@@ -22,7 +21,6 @@
   "dependencies": {
     "express": "^5.2.1",
     "mediasoup": "^3.26.0",
-    "mediasoup-client": "^3.23.1",
-    "socket.io": "^4.8.3"
+    "sdp-transform": "^3.0.0"
   }
 }
